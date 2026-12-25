@@ -1,0 +1,180 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,maximum-scale=1,user-scalable=no,viewport-fit=cover">
+<meta name="apple-mobile-web-app-capable" content="yes"><meta name="mobile-web-app-capable" content="yes">
+<title>Block Runner</title>
+<style>
+html,body{margin:0;height:100%;overflow:hidden;background:#10151c;overscroll-behavior:none;touch-action:none;-webkit-user-select:none;user-select:none;-webkit-tap-highlight-color:transparent}
+canvas{display:block;width:100vw;height:100vh;height:100dvh}
+</style></head><body><canvas id="c"></canvas>
+<script>
+(function () {
+  var cv = document.getElementById('c'), g = cv.getContext('2d');
+  var W = 0, H = 0, DPR = 1, GY = 0, U = 1;                 // GY = ground line, U = unit (screen height / 10)
+  function fit() {
+    DPR = Math.min(window.devicePixelRatio || 1, 3); W = window.innerWidth; H = window.innerHeight;
+    cv.width = Math.round(W * DPR); cv.height = Math.round(H * DPR); g.setTransform(DPR, 0, 0, DPR, 0, 0);
+    U = Math.max(28, Math.min(H, W * 0.7) / 9); GY = H * 0.78;
+  }
+  window.addEventListener('resize', fit); window.addEventListener('orientationchange', function () { setTimeout(fit, 150); }); fit();
+
+  // ---- sound (starts on the first tap) ----
+  var ac = null, muted = false;
+  try { muted = localStorage.getItem('br_mute') === '1'; } catch (e) {}
+  function beep(f, d, type, v, slide) {
+    if (muted) return; try {
+      ac = ac || new (window.AudioContext || window.webkitAudioContext)(); if (ac.state === 'suspended') ac.resume();
+      var o = ac.createOscillator(), gn = ac.createGain(); o.type = type || 'square'; o.frequency.value = f;
+      if (slide) o.frequency.exponentialRampToValueAtTime(slide, ac.currentTime + d);
+      gn.gain.value = v || 0.05; gn.gain.exponentialRampToValueAtTime(0.0001, ac.currentTime + d);
+      o.connect(gn); gn.connect(ac.destination); o.start(); o.stop(ac.currentTime + d);
+    } catch (e) {}
+  }
+
+  // ---- state ----
+  var best = 0; try { best = +localStorage.getItem('br_best') || 0; } catch (e) {}
+  var state = 'ready', t = 0, score = 0, coins = 0, speed = 0, shake = 0, flash = 0;
+  var P = { x: 0, y: 0, vy: 0, w: 0, h: 0, jumps: 0, rot: 0, onGround: true };
+  var obs = [], cns = [], parts = [], clouds = [], hills = [];
+  var nextObs = 0, nextCoin = 0;
+  function rnd(a, b) { return a + Math.random() * (b - a); }
+
+  function reset() {
+    P.w = P.h = U * 0.9; P.x = W * 0.2; P.y = GY - P.h; P.vy = 0; P.jumps = 0; P.rot = 0; P.onGround = true;
+    obs = []; cns = []; parts = []; score = 0; coins = 0; speed = U * 6.2; t = 0; nextObs = W * 0.9; nextCoin = W * 0.6; shake = 0; flash = 0;
+    if (!clouds.length) { for (var i = 0; i < 6; i++) clouds.push({ x: rnd(0, W), y: rnd(H * 0.08, H * 0.4), s: rnd(0.6, 1.4) }); }
+    if (!hills.length) { for (var j = 0; j < 8; j++) hills.push({ x: j * W / 4, h: rnd(0.8, 2.2) }); }
+  }
+  reset();
+
+  function jump() {
+    if (state === 'ready') { state = 'play'; reset(); }
+    if (state === 'dead') { if (t > 0.45) { state = 'play'; reset(); } else return; }
+    if (state !== 'play') return;
+    if (P.onGround) { P.vy = -U * 15.2; P.onGround = false; P.jumps = 1; beep(380, 0.14, 'square', 0.05, 760); puff(6); }
+    else if (P.jumps < 2) { P.vy = -U * 13.2; P.jumps = 2; beep(520, 0.14, 'square', 0.05, 980); puff(8); }
+  }
+  function puff(n) { for (var i = 0; i < n; i++) parts.push({ x: P.x + P.w / 2, y: P.y + P.h, vx: rnd(-U * 2.2, U * 0.6), vy: rnd(-U * 2, U * 0.4), l: rnd(0.25, 0.55), c: '#cfe6ff', s: rnd(2, 5) }); }
+  function burst(x, y, col, n) { for (var i = 0; i < n; i++) parts.push({ x: x, y: y, vx: rnd(-U * 6, U * 6), vy: rnd(-U * 7, U * 3), l: rnd(0.4, 0.9), c: col, s: rnd(3, 8) }); }
+
+  // ---- input: tap anywhere, space/up/click ----
+  var down = false;
+  function press(e) { if (e) e.preventDefault(); if (!down) { down = true; jump(); } }
+  function release(e) { if (e) e.preventDefault(); down = false; }
+  cv.addEventListener('pointerdown', press); window.addEventListener('pointerup', release); window.addEventListener('pointercancel', release);
+  window.addEventListener('keydown', function (e) { if (e.key === ' ' || e.key === 'ArrowUp' || e.key === 'w') { e.preventDefault(); if (!e.repeat) jump(); } });
+  document.addEventListener('touchmove', function (e) { e.preventDefault(); }, { passive: false });
+  document.addEventListener('gesturestart', function (e) { e.preventDefault(); });
+  window.addEventListener('contextmenu', function (e) { e.preventDefault(); });
+  // mute button (top right)
+  cv.addEventListener('pointerdown', function (e) {
+    if (e.clientX > W - U * 1.6 && e.clientY < U * 1.6) { muted = !muted; try { localStorage.setItem('br_mute', muted ? '1' : '0'); } catch (x) {} e.stopImmediatePropagation(); down = true; }
+  }, true);
+  document.addEventListener('visibilitychange', function () { if (document.hidden && state === 'play') state = 'pause'; });
+  window.addEventListener('blur', function () { if (state === 'play') state = 'pause'; });
+  cv.addEventListener('pointerdown', function () { if (state === 'pause') { state = 'play'; last = performance.now(); down = true; } }, true);
+
+  // ---- spawn ----
+  function spawnObs() {
+    var kind = Math.random(), o = { x: W + U, passed: false };
+    if (kind < 0.55) { o.t = 'block'; o.w = U * rnd(0.8, 1.1); o.h = U * rnd(0.9, 1.6); }
+    else if (kind < 0.8) { o.t = 'double'; o.w = U * 1.9; o.h = U * 1.0; }
+    else { o.t = 'spike'; o.w = U * rnd(0.9, 1.4); o.h = U * 0.9; }
+    obs.push(o);
+    var gap = rnd(U * 6.5, U * 11) + speed * 0.18; nextObs = gap;
+    if (Math.random() < 0.7) { var n = 3 + (Math.random() * 3 | 0), cy = GY - rnd(U * 2.2, U * 4.4); for (var i = 0; i < n; i++) cns.push({ x: W + U + o.w + U * 2 + i * U * 1.1, y: cy - Math.sin(i / (n - 1 || 1) * Math.PI) * U * 0.9, got: false }); }
+  }
+
+  // ---- update ----
+  var last = performance.now();
+  function hit(o) {
+    var px = P.x + P.w * 0.12, pw = P.w * 0.76, py = P.y + P.h * 0.1, ph = P.h * 0.82;
+    var oy = GY - o.h, ox = o.x, ow = o.w;
+    if (o.t === 'spike') { ox += ow * 0.18; ow *= 0.64; oy += o.h * 0.25; }
+    return px < ox + ow && px + pw > ox && py < GY && py + ph > oy;
+  }
+  function update(dt) {
+    t += dt;
+    if (state === 'play') {
+      speed = Math.min(U * 15, U * 6.2 + score * U * 0.0075);
+      P.vy += U * 44 * dt; P.y += P.vy * dt;
+      if (P.y >= GY - P.h) { if (!P.onGround) puff(4); P.y = GY - P.h; P.vy = 0; P.onGround = true; P.jumps = 0; P.rot = Math.round(P.rot / (Math.PI / 2)) * (Math.PI / 2); }
+      else { P.onGround = false; P.rot += dt * 7; }
+      score += speed * dt / U * 1.2;
+      nextObs -= speed * dt; if (nextObs <= 0) spawnObs();
+      for (var i = obs.length - 1; i >= 0; i--) {
+        var o = obs[i]; o.x -= speed * dt;
+        if (o.x + o.w < -U) { obs.splice(i, 1); continue; }
+        if (hit(o)) { die(); break; }
+        if (!o.passed && o.x + o.w < P.x) { o.passed = true; score += 5; }
+      }
+      for (var k = cns.length - 1; k >= 0; k--) {
+        var c = cns[k]; c.x -= speed * dt;
+        if (c.x < -U) { cns.splice(k, 1); continue; }
+        if (!c.got && Math.abs(c.x - (P.x + P.w / 2)) < U * 0.7 && Math.abs(c.y - (P.y + P.h / 2)) < U * 0.8) { c.got = true; coins++; score += 10; burst(c.x, c.y, '#ffd34d', 6); beep(880 + Math.min(coins, 12) * 30, 0.09, 'triangle', 0.05); cns.splice(k, 1); }
+      }
+    } else if (state === 'dead') { P.vy += U * 44 * dt; P.y = Math.min(GY - P.h * 0.5, P.y + P.vy * dt); P.rot += dt * 3; }
+    clouds.forEach(function (c) { c.x -= (state === 'play' ? speed : U) * dt * 0.08 * c.s; if (c.x < -U * 4) { c.x = W + U * 3; c.y = rnd(H * 0.08, H * 0.4); } });
+    hills.forEach(function (h) { h.x -= (state === 'play' ? speed : U) * dt * 0.25; if (h.x < -W / 3) { h.x += W / 4 * 8; h.h = rnd(0.8, 2.2); } });
+    for (var q = parts.length - 1; q >= 0; q--) { var p = parts[q]; p.l -= dt; p.x += p.vx * dt; p.y += p.vy * dt; p.vy += U * 20 * dt; if (p.l <= 0) parts.splice(q, 1); }
+    if (shake > 0) shake -= dt * 3; if (flash > 0) flash -= dt * 3;
+  }
+  function die() {
+    state = 'dead'; t = 0; shake = 1; flash = 1; P.vy = -U * 8; burst(P.x + P.w / 2, P.y + P.h / 2, '#6fb4ff', 22); beep(200, 0.4, 'sawtooth', 0.07, 55);
+    if (Math.floor(score) > best) { best = Math.floor(score); try { localStorage.setItem('br_best', String(best)); } catch (e) {} }
+    if (navigator.vibrate) try { navigator.vibrate(60); } catch (e) {}
+  }
+
+  // ---- draw ----
+  function draw() {
+    var sky = g.createLinearGradient(0, 0, 0, GY); sky.addColorStop(0, '#16335c'); sky.addColorStop(1, '#6aa6d8');
+    g.save(); if (shake > 0) g.translate(rnd(-1, 1) * U * 0.25 * shake, rnd(-1, 1) * U * 0.25 * shake);
+    g.fillStyle = sky; g.fillRect(-20, -20, W + 40, GY + 20);
+    clouds.forEach(function (c) { g.fillStyle = 'rgba(255,255,255,0.35)'; var r = U * 0.6 * c.s; g.beginPath(); g.arc(c.x, c.y, r, 0, 6.3); g.arc(c.x + r, c.y + r * 0.2, r * 0.8, 0, 6.3); g.arc(c.x - r, c.y + r * 0.25, r * 0.7, 0, 6.3); g.fill(); });
+    g.fillStyle = '#2f5d85'; hills.forEach(function (h) { g.beginPath(); g.moveTo(h.x - W / 5, GY); g.lineTo(h.x, GY - U * 2.2 * h.h); g.lineTo(h.x + W / 5, GY); g.fill(); });
+    g.fillStyle = '#2d4a2a'; g.fillRect(-20, GY, W + 40, H - GY + 20);
+    g.fillStyle = '#4f8a3a'; g.fillRect(-20, GY, W + 40, U * 0.28);
+    g.fillStyle = 'rgba(0,0,0,0.12)'; var off = (state === 'play' || state === 'pause' ? -(t * speed) : 0) % (U * 1.2);
+    for (var x = off; x < W; x += U * 1.2) g.fillRect(x, GY + U * 0.6, U * 0.5, U * 0.14);
+    cns.forEach(function (c) { var s = 0.75 + 0.25 * Math.sin(t * 8 + c.x * 0.01); g.fillStyle = '#ffd34d'; g.beginPath(); g.ellipse(c.x, c.y, U * 0.32 * s, U * 0.32, 0, 0, 6.3); g.fill(); g.fillStyle = '#fff3b0'; g.beginPath(); g.ellipse(c.x - U * 0.07 * s, c.y - U * 0.08, U * 0.1 * s, U * 0.14, 0, 0, 6.3); g.fill(); });
+    obs.forEach(function (o) {
+      var y = GY - o.h;
+      if (o.t === 'spike') { g.fillStyle = '#d9534f'; g.beginPath(); var n = Math.max(1, Math.round(o.w / (U * 0.7))), sw = o.w / n; for (var i = 0; i < n; i++) { g.moveTo(o.x + i * sw, GY); g.lineTo(o.x + i * sw + sw / 2, y); g.lineTo(o.x + (i + 1) * sw, GY); } g.fill(); }
+      else { g.fillStyle = '#7a5a3a'; g.fillRect(o.x, y, o.w, o.h); g.fillStyle = '#9b7549'; g.fillRect(o.x, y, o.w, U * 0.18); g.strokeStyle = 'rgba(0,0,0,0.28)'; g.lineWidth = 2; g.strokeRect(o.x + 1, y + 1, o.w - 2, o.h - 2); if (o.t === 'double') { g.beginPath(); g.moveTo(o.x + o.w / 2, y); g.lineTo(o.x + o.w / 2, GY); g.stroke(); } }
+    });
+    parts.forEach(function (p) { g.globalAlpha = Math.max(0, Math.min(1, p.l * 2)); g.fillStyle = p.c; g.fillRect(p.x, p.y, p.s, p.s); }); g.globalAlpha = 1;
+    // player cube
+    g.save(); g.translate(P.x + P.w / 2, P.y + P.h / 2); g.rotate(P.rot);
+    g.fillStyle = state === 'dead' ? '#7f8c9a' : '#3f8cff'; g.fillRect(-P.w / 2, -P.h / 2, P.w, P.h);
+    g.fillStyle = 'rgba(255,255,255,0.28)'; g.fillRect(-P.w / 2, -P.h / 2, P.w, P.h * 0.22);
+    g.strokeStyle = '#0d2a55'; g.lineWidth = 3; g.strokeRect(-P.w / 2 + 1.5, -P.h / 2 + 1.5, P.w - 3, P.h - 3);
+    g.fillStyle = '#fff'; g.fillRect(P.w * 0.05, -P.h * 0.18, P.w * 0.2, P.h * 0.24); g.fillRect(-P.w * 0.27, -P.h * 0.18, P.w * 0.2, P.h * 0.24);
+    g.fillStyle = '#0d2a55'; g.fillRect(P.w * 0.13, -P.h * 0.12, P.w * 0.1, P.h * 0.14); g.fillRect(-P.w * 0.19, -P.h * 0.12, P.w * 0.1, P.h * 0.14);
+    g.restore(); g.restore();
+    if (flash > 0) { g.fillStyle = 'rgba(255,255,255,' + (flash * 0.5) + ')'; g.fillRect(0, 0, W, H); }
+    // HUD
+    g.textBaseline = 'top'; g.fillStyle = '#fff'; g.font = '700 ' + Math.round(U * 0.8) + 'px system-ui,sans-serif'; g.textAlign = 'left';
+    g.fillText(String(Math.floor(score)), U * 0.5, U * 0.4);
+    g.font = '600 ' + Math.round(U * 0.42) + 'px system-ui,sans-serif'; g.fillStyle = 'rgba(255,255,255,0.8)';
+    g.fillText('Best ' + best + '   Coins ' + coins, U * 0.5, U * 1.35);
+    g.textAlign = 'right'; g.font = '600 ' + Math.round(U * 0.5) + 'px system-ui,sans-serif'; g.fillText(muted ? 'Sound off' : 'Sound on', W - U * 0.4, U * 0.45);
+    g.textAlign = 'center';
+    if (state === 'ready' || state === 'pause' || (state === 'dead' && t > 0.3)) {
+      g.fillStyle = 'rgba(8,14,24,0.55)'; g.fillRect(0, 0, W, H);
+      g.fillStyle = '#fff'; g.font = '800 ' + Math.round(U * 1.2) + 'px system-ui,sans-serif';
+      g.fillText(state === 'ready' ? 'BLOCK RUNNER' : state === 'pause' ? 'PAUSED' : 'GAME OVER', W / 2, H * 0.26);
+      g.font = '600 ' + Math.round(U * 0.55) + 'px system-ui,sans-serif'; g.fillStyle = '#cfe6ff';
+      if (state === 'dead') g.fillText('Score ' + Math.floor(score) + '    Best ' + best, W / 2, H * 0.26 + U * 1.5);
+      var pulse = 0.65 + 0.35 * Math.sin(performance.now() / 260); g.globalAlpha = pulse; g.fillStyle = '#fff'; g.font = '700 ' + Math.round(U * 0.7) + 'px system-ui,sans-serif';
+      g.fillText(state === 'pause' ? 'Tap to continue' : state === 'ready' ? 'Tap to start' : 'Tap to play again', W / 2, H * 0.26 + U * 2.6); g.globalAlpha = 1;
+      if (state === 'ready') { g.font = '600 ' + Math.round(U * 0.45) + 'px system-ui,sans-serif'; g.fillStyle = '#cfe6ff'; g.fillText('Tap = jump, tap again in the air = double jump', W / 2, H * 0.26 + U * 3.6); g.fillText('Jump over blocks and spikes, grab the coins', W / 2, H * 0.26 + U * 4.3); }
+    }
+  }
+  function loop(now) {
+    var dt = Math.min(0.033, (now - last) / 1000); last = now;
+    if (state === 'play' || state === 'dead' || state === 'ready') update(state === 'ready' ? dt * 0.3 : dt);
+    draw(); requestAnimationFrame(loop);
+  }
+  requestAnimationFrame(function (n) { last = n; loop(n); });
+})();
+</script></body></html>
